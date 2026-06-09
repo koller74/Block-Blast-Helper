@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Block Blast Solver</title>
+
+<!-- PWA: instalable en iOS y Android -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="BB Solver">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#150f3d">
+<meta name="description" content="Analizador de jugadas para Block Blast">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='110' fill='%23241b54'/%3E%3Crect x='120' y='120' width='120' height='120' rx='22' fill='%234facfe'/%3E%3Crect x='272' y='120' width='120' height='120' rx='22' fill='%23ffd200'/%3E%3Crect x='120' y='272' width='120' height='120' rx='22' fill='%23ff6b6b'/%3E%3Crect x='272' y='272' width='120' height='120' rx='22' fill='%2356d364'/%3E%3C/svg%3E">
+
+<script>
+// Service Worker inline (uso offline)
+if ('serviceWorker' in navigator) {
+  const sw = `self.addEventListener('install',e=>self.skipWaiting());
+  self.addEventListener('fetch',e=>{e.respondWith(caches.match(e.request).then(c=>c||fetch(e.request).then(r=>{if(r&&r.status===200){const cl=r.clone();caches.open('bb-v2').then(ch=>ch.put(e.request,cl))}return r}).catch(()=>c)))});`;
+  navigator.serviceWorker.register(URL.createObjectURL(new Blob([sw],{type:'application/javascript'}))).catch(()=>{});
+}
+</script>
+
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+:root {
+  --cell: 50px;
+  --gap: 4px;
+}
+
+body {
+  background:
+    radial-gradient(1200px 600px at 50% -10%, #3a2d7a 0%, transparent 60%),
+    linear-gradient(160deg, #1a1340 0%, #150f3d 50%, #0f0a2e 100%);
+  min-height: 100vh;
+  display: flex; flex-direction: column; align-items: center;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  color: #fff; padding: 20px 14px 50px;
+}
+
+/* ── Header ── */
+header { text-align: center; margin-bottom: 20px; }
+h1 {
+  font-size: 2rem; font-weight: 900; letter-spacing: 1px;
+  display: inline-flex; align-items: center; gap: 10px;
+}
+h1 .logo {
+  display: inline-grid; grid-template-columns: repeat(2, 13px);
+  gap: 2px; transform: rotate(-8deg);
+}
+h1 .logo i { width: 13px; height: 13px; border-radius: 3px; display: block; }
+.bb-title {
+  background: linear-gradient(90deg, #ffd200, #ff8a3d, #ff5fa2);
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+}
+.subtitle { font-size: .85rem; color: #b3a9e0; margin-top: 6px; }
+
+/* ── LAYOUT ── */
+.main-layout { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; justify-content: center; }
+
+/* ── BOARD ── */
+.board-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.board-frame {
+  background: linear-gradient(160deg, #2a2160, #1d1648);
+  padding: 12px; border-radius: 20px;
+  border: 1px solid rgba(255,255,255,.08);
+  box-shadow: 0 20px 50px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06);
+}
+#board {
+  display: grid;
+  grid-template-columns: repeat(8, var(--cell));
+  grid-template-rows: repeat(8, var(--cell));
+  gap: var(--gap);
+  user-select: none; -webkit-user-select: none; touch-action: none;
+}
+.cell {
+  width: var(--cell); height: var(--cell);
+  border-radius: 9px;
+  background: rgba(255,255,255,.045);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.05), inset 0 2px 6px rgba(0,0,0,.35);
+  cursor: pointer;
+  transition: transform .08s, box-shadow .12s, background .12s;
+}
+.cell:hover { transform: scale(1.05); background: rgba(255,255,255,.09); }
+
+/* Glossy block (occupied) */
+.cell.occupied {
+  background: linear-gradient(150deg, #6ec6ff 0%, #3f9ae8 55%, #2c7fd6 100%);
+  box-shadow:
+    inset 0 3px 1px rgba(255,255,255,.55),
+    inset 0 -4px 6px rgba(0,0,0,.28),
+    0 3px 6px rgba(0,0,0,.32);
+}
+/* place ghost (gold) */
+.cell.hl-place {
+  background: linear-gradient(150deg, #ffe27a, #ffc23d 55%, #f5a623 100%) !important;
+  box-shadow: inset 0 3px 1px rgba(255,255,255,.6), inset 0 -4px 6px rgba(160,90,0,.4), 0 0 16px rgba(255,200,60,.75) !important;
+  animation: pulseGold .85s infinite alternate;
+}
+/* placed (green) */
+.cell.hl-placed {
+  background: linear-gradient(150deg, #9af19a, #56d364 55%, #34b04a 100%) !important;
+  box-shadow: inset 0 3px 1px rgba(255,255,255,.6), inset 0 -4px 6px rgba(0,80,20,.4), 0 0 16px rgba(86,211,100,.7) !important;
+}
+/* clearing (red) */
+.cell.hl-clear {
+  background: linear-gradient(150deg, #ff9a9a, #ff5f5f 55%, #e63946 100%) !important;
+  box-shadow: inset 0 3px 1px rgba(255,255,255,.5), inset 0 -4px 6px rgba(120,0,0,.4), 0 0 18px rgba(255,80,80,.8) !important;
+  animation: pulseRed .85s infinite alternate;
+}
+@keyframes pulseGold { from { filter: brightness(1); } to { filter: brightness(1.25); } }
+@keyframes pulseRed  { from { filter: brightness(1); } to { filter: brightness(1.3); } }
+
+/* ── BUTTONS ── */
+.board-btns { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+button {
+  padding: 11px 20px; border: none; border-radius: 12px; cursor: pointer;
+  font-weight: 800; font-size: .82rem; letter-spacing: .3px;
+  transition: transform .1s, box-shadow .15s, filter .15s, opacity .15s;
+  box-shadow: 0 4px 0 rgba(0,0,0,.25), 0 6px 14px rgba(0,0,0,.3);
+}
+button:hover { transform: translateY(-2px); filter: brightness(1.08); }
+button:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(0,0,0,.25); }
+button:disabled { opacity: .35; cursor: not-allowed; transform: none; filter: none; }
+.btn-orange { background: linear-gradient(180deg, #ffb24d, #ff8a3d); color: #2a1500; }
+.btn-green  { background: linear-gradient(180deg, #6ee07a, #43c95c); color: #062a0d; }
+.btn-ghost  { background: linear-gradient(180deg, #4a4280, #38326a); color: #fff; }
+.btn-blue   { background: linear-gradient(180deg, #5fc0ff, #3f9ae8); color: #042038; }
+.btn-red    { background: linear-gradient(180deg, #ff7a7a, #ec4b5a); color: #fff; }
+.btn-analyze {
+  font-size: .95rem; padding: 14px 28px; width: 100%;
+  background: linear-gradient(180deg, #ffd95e, #ff9c3d);
+  color: #3a1d00;
+}
+
+/* ── LEGEND ── */
+.legend { display: flex; gap: 14px; font-size: .72rem; color: #b3a9e0; justify-content: center; flex-wrap: wrap; }
+.legend-item { display: flex; align-items: center; gap: 6px; }
+.ld { width: 15px; height: 15px; border-radius: 4px; display: inline-block; }
+
+/* ── SIDE PANEL ── */
+.side-panel { display: flex; flex-direction: column; gap: 18px; min-width: 320px; max-width: 360px; }
+.panel-title {
+  font-size: .7rem; font-weight: 800; letter-spacing: 2px;
+  text-transform: uppercase; color: #9a8fd0; margin-bottom: 10px;
+  display: flex; align-items: center; gap: 8px;
+}
+
+/* ── PIECE SLOTS ── */
+.pieces-row { display: flex; gap: 12px; }
+.piece-slot {
+  flex: 1;
+  background: linear-gradient(160deg, rgba(255,255,255,.07), rgba(255,255,255,.03));
+  border: 2px solid rgba(255,255,255,.1);
+  border-radius: 16px; padding: 12px 8px;
+  cursor: pointer; transition: border-color .2s, transform .12s, box-shadow .2s;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+.piece-slot:hover { border-color: rgba(255,210,0,.5); transform: translateY(-2px); }
+.piece-slot.step-active {
+  border-color: #56d364 !important;
+  box-shadow: 0 0 20px rgba(86,211,100,.45);
+  background: linear-gradient(160deg, rgba(86,211,100,.18), rgba(86,211,100,.05));
+}
+.slot-num {
+  font-size: .62rem; font-weight: 800; color: #9a8fd0;
+  letter-spacing: 1.5px; text-transform: uppercase;
+}
+.piece-canvas {
+  display: inline-grid; gap: 3px;
+  align-content: center; justify-content: center;
+  min-height: 66px;
+  filter: drop-shadow(0 3px 4px rgba(0,0,0,.35));
+}
+.slot-name { font-size: .68rem; color: #cfc6f0; text-align: center; font-weight: 600; }
+.slot-change-btn {
+  font-size: .62rem; padding: 4px 12px; font-weight: 700;
+  background: rgba(255,255,255,.1); color: #cfc6f0;
+  border: 1px solid rgba(255,255,255,.18); border-radius: 20px;
+  cursor: pointer; box-shadow: none; transition: background .15s, color .15s;
+}
+.slot-change-btn:hover { background: rgba(255,210,0,.2); color: #ffd95e; transform: none; }
+
+/* Block gems (for piece previews) */
+.gem { border-radius: 5px; display: block; }
+.gem-blue   { background: linear-gradient(150deg, #6ec6ff, #3f9ae8 55%, #2c7fd6); box-shadow: inset 0 2px 1px rgba(255,255,255,.55), inset 0 -2px 3px rgba(0,0,0,.25); }
+.gem-empty  { background: transparent; box-shadow: none; }
+
+/* ── PICKER MODAL ── */
+#pickerModal {
+  display: none; position: fixed; inset: 0; z-index: 200;
+  background: rgba(10,6,30,.8); backdrop-filter: blur(4px);
+  justify-content: center; align-items: center; padding: 16px;
+}
+#pickerModal.open { display: flex; }
+.picker-box {
+  background: linear-gradient(160deg, #241b54, #1a1340);
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 20px; padding: 22px; max-width: 720px; width: 100%;
+  max-height: 86vh; overflow-y: auto;
+  box-shadow: 0 30px 70px rgba(0,0,0,.6);
+}
+.picker-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+.picker-head h3 { font-size: 1.05rem; color: #ffd95e; }
+.picker-x {
+  width: 34px; height: 34px; border-radius: 50%; padding: 0;
+  background: rgba(255,255,255,.1); color: #fff; font-size: 1rem; box-shadow: none;
+}
+.picker-x:hover { background: rgba(255,90,90,.35); transform: none; }
+.picker-group-title {
+  font-size: .65rem; font-weight: 800; letter-spacing: 2px;
+  text-transform: uppercase; color: #8478b8; margin: 16px 0 8px;
+}
+.picker-grid { display: flex; flex-wrap: wrap; gap: 10px; }
+.picker-item {
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 8px;
+  background: rgba(255,255,255,.05); border: 2px solid rgba(255,255,255,.1);
+  border-radius: 14px; padding: 12px 8px; cursor: pointer;
+  transition: border-color .15s, transform .12s, background .15s;
+  width: 88px; min-height: 96px;
+}
+.picker-item:hover { border-color: #ffd95e; transform: translateY(-3px); background: rgba(255,210,0,.08); }
+.picker-item.selected { border-color: #5fc0ff; background: rgba(79,172,254,.12); }
+.picker-canvas {
+  display: inline-grid; gap: 3px; align-content: center; justify-content: center;
+  flex: 1; align-items: center;
+  filter: drop-shadow(0 2px 3px rgba(0,0,0,.4));
+}
+.picker-item-name { font-size: .62rem; color: #b3a9e0; text-align: center; font-weight: 600; }
+
+/* ── STEP PANEL ── */
+.step-panel {
+  background: linear-gradient(160deg, rgba(86,211,100,.12), rgba(255,255,255,.03));
+  border: 2px solid rgba(86,211,100,.3);
+  border-radius: 16px; padding: 16px; display: none;
+}
+.step-panel.visible { display: block; animation: slideIn .3s ease; }
+@keyframes slideIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+.step-title { font-size: .8rem; font-weight: 800; color: #9af1a0; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+.step-counter { margin-left: auto; background: rgba(86,211,100,.2); border: 1px solid rgba(86,211,100,.4); border-radius: 20px; padding: 3px 12px; font-size: .72rem; color: #9af1a0; }
+.step-desc { font-size: .85rem; line-height: 1.75; color: #e0daf5; margin-bottom: 12px; min-height: 78px; }
+.step-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.step-controls button { box-shadow: 0 3px 0 rgba(0,0,0,.2); }
+.progress-bar-wrap { height: 6px; background: rgba(255,255,255,.1); border-radius: 6px; overflow: hidden; margin-top: 12px; }
+.progress-bar { height: 100%; background: linear-gradient(90deg, #56d364, #9af1a0); border-radius: 6px; transition: width .35s; }
+
+/* ── RESULTS ── */
+.results-box { background: linear-gradient(160deg, rgba(255,255,255,.05), rgba(255,255,255,.02)); border: 1px solid rgba(255,255,255,.1); border-radius: 16px; padding: 14px; }
+.tier-banner { font-size: .76rem; font-weight: 800; margin-bottom: 12px; padding: 8px 12px; border-radius: 10px; text-align: center; }
+.tier-ok   { background: rgba(86,211,100,.15); border: 1px solid rgba(86,211,100,.35); color: #9af1a0; }
+.tier-warn { background: rgba(255,210,0,.12); border: 1px solid rgba(255,210,0,.35); color: #ffd95e; }
+.tier-bad  { background: rgba(255,90,90,.12); border: 1px solid rgba(255,90,90,.35); color: #ff9a9a; }
+
+.result-item {
+  padding: 12px; border-radius: 14px; margin-bottom: 10px;
+  background: rgba(255,255,255,.04); border: 2px solid rgba(255,255,255,.08);
+  cursor: pointer; transition: background .15s, border-color .15s, transform .12s;
+}
+.result-item:hover { background: rgba(255,210,0,.07); border-color: rgba(255,210,0,.35); }
+.result-item.active-res { background: rgba(255,210,0,.1); border-color: #ffd95e; }
+.res-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.res-score { color: #ffd95e; font-weight: 900; font-size: 1rem; }
+.badge { display: inline-block; padding: 3px 9px; border-radius: 20px; font-size: .62rem; font-weight: 800; margin-left: 4px; }
+.badge-best  { background: linear-gradient(90deg, #ffd95e, #ff9c3d); color: #3a1d00; }
+.badge-fire  { background: linear-gradient(90deg, #ff7a7a, #ec4b5a); color: #fff; }
+.badge-combo { background: linear-gradient(90deg, #b07cff, #6c63ff); color: #fff; }
+
+.order-flow {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  background: rgba(0,0,0,.2); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px;
+}
+.order-flow .lbl { font-size: .66rem; color: #9a8fd0; font-weight: 700; }
+.order-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: rgba(79,172,254,.18); border: 1px solid rgba(79,172,254,.4);
+  border-radius: 8px; padding: 3px 8px; font-size: .68rem; color: #9fd4ff; font-weight: 700;
+}
+.order-chip .mini { display: inline-grid; gap: 1.5px; }
+.order-arrow { color: #6c63ff; font-weight: 900; }
+
+.seq-row { display: flex; align-items: flex-start; gap: 8px; margin-top: 6px; font-size: .76rem; color: #cfc6f0; }
+.seq-num { background: rgba(255,210,0,.18); border: 1px solid rgba(255,210,0,.35); border-radius: 6px; padding: 2px 8px; color: #ffd95e; font-weight: 800; font-size: .66rem; white-space: nowrap; margin-top: 1px; }
+.res-actions { margin-top: 10px; display: flex; gap: 8px; }
+.res-actions button { font-size: .72rem; padding: 7px 12px; box-shadow: 0 3px 0 rgba(0,0,0,.2); }
+
+.tip { font-size: .8rem; color: #9a8fd0; text-align: center; padding: 14px 8px; line-height: 1.6; }
+.scrollable { max-height: 320px; overflow-y: auto; padding-right: 4px; }
+.scrollable::-webkit-scrollbar { width: 5px; }
+.scrollable::-webkit-scrollbar-thumb { background: rgba(255,255,255,.18); border-radius: 5px; }
+
+/* ── TOAST ── */
+#toast {
+  position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%) translateY(20px);
+  background: linear-gradient(180deg, #ffd95e, #ff9c3d); color: #3a1d00;
+  font-weight: 800; font-size: .85rem; padding: 12px 24px; border-radius: 30px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.45); opacity: 0;
+  transition: opacity .25s, transform .25s; pointer-events: none; z-index: 300; max-width: 90vw; text-align: center;
+}
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* ── Loading overlay ── */
+#loader { position: fixed; inset: 0; z-index: 250; background: rgba(10,6,30,.6); backdrop-filter: blur(3px); display: none; justify-content: center; align-items: center; flex-direction: column; gap: 16px; }
+#loader.show { display: flex; }
+.spinner { width: 52px; height: 52px; border: 5px solid rgba(255,255,255,.15); border-top-color: #ffd95e; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#loader p { color: #e0daf5; font-weight: 700; font-size: .9rem; }
+
+/* ── RESPONSIVE ── */
+@media (max-width: 820px) {
+  .main-layout { flex-direction: column; align-items: center; }
+  .side-panel { width: 100%; max-width: 440px; min-width: unset; }
+}
+@media (max-width: 480px) {
+  :root { --cell: 38px; --gap: 3px; }
+  h1 { font-size: 1.45rem; }
+  .subtitle { font-size: .74rem; }
+  .board-frame { padding: 9px; border-radius: 16px; }
+  .pieces-row { gap: 8px; }
+  .piece-slot { padding: 10px 5px; }
+  .piece-canvas { min-height: 56px; }
+  .board-btns button { font-size: .74rem; padding: 10px 14px; }
+  .legend { gap: 10px; font-size: .66rem; }
+  .picker-item { width: 76px; min-height: 88px; }
+}
+@media (max-width: 360px) {
+  :root { --cell: 34px; }
+}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>
+    <span class="logo">
+      <i style="background:#4facfe"></i><i style="background:#ffd200"></i>
+      <i style="background:#ff6b6b"></i><i style="background:#56d364"></i>
+    </span>
+    <span class="bb-title">Block Blast Solver</span>
+  </h1>
+  <p class="subtitle">Dibuja tu tablero · elige tus 3 piezas · obtén el orden ganador</p>
+</header>
+
+<div class="main-layout">
+
+  <!-- BOARD -->
+  <div class="board-wrap">
+    <div class="board-frame"><div id="board"></div></div>
+    <div class="legend">
+      <div class="legend-item"><span class="ld" style="background:rgba(255,255,255,.08)"></span>Libre</div>
+      <div class="legend-item"><span class="ld" style="background:linear-gradient(150deg,#6ec6ff,#2c7fd6)"></span>Ocupada</div>
+      <div class="legend-item"><span class="ld" style="background:linear-gradient(150deg,#ffe27a,#f5a623)"></span>Colocar aquí</div>
+      <div class="legend-item"><span class="ld" style="background:linear-gradient(150deg,#9af19a,#34b04a)"></span>Recién puesta</div>
+      <div class="legend-item"><span class="ld" style="background:linear-gradient(150deg,#ff9a9a,#e63946)"></span>Se elimina</div>
+    </div>
+    <div class="board-btns">
+      <button class="btn-orange" onclick="clearBoard()">🗑 Limpiar</button>
+      <button class="btn-ghost" onclick="fillRandom()">🎲 Ejemplo</button>
+      <button class="btn-ghost" onclick="clearHighlights()">Quitar marcas</button>
+    </div>
+  </div>
+
+  <!-- SIDE PANEL -->
+  <div class="side-panel">
+    <div>
+      <div class="panel-title">🧩 Tus 3 piezas — toca para cambiar</div>
+      <div class="pieces-row" id="pieceSlots"></div>
+    </div>
+
+    <button class="btn-analyze" onclick="solve()">▶ Analizar mejores jugadas</button>
+
+    <!-- Paso a paso -->
+    <div id="stepPanel" class="step-panel">
+      <div class="step-title">🎯 Guía paso a paso <span class="step-counter" id="stepCounter">0/0</span></div>
+      <div class="step-desc" id="stepDesc">—</div>
+      <div class="step-controls">
+        <button class="btn-ghost" onclick="stepNav(-1)" id="btnPrev">◀ Atrás</button>
+        <button class="btn-blue" onclick="togglePlay()" id="btnPlay">▶ Auto</button>
+        <button class="btn-ghost" onclick="stepNav(1)" id="btnNext">Siguiente ▶</button>
+        <button class="btn-red" onclick="closeStepMode()" style="padding:9px 13px">✕</button>
+      </div>
+      <div class="progress-bar-wrap"><div class="progress-bar" id="progressBar"></div></div>
+    </div>
+
+    <!-- Resultados -->
+    <div>
+      <div class="panel-title">🏆 Mejores jugadas</div>
+      <div class="results-box">
+        <div id="resultsContent">
+          <p class="tip">Marca las celdas ocupadas (arrastra para pintar),<br>elige tus piezas y pulsa <strong>Analizar</strong>.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- PICKER -->
+<div id="pickerModal">
+  <div class="picker-box">
+    <div class="picker-head">
+      <h3 id="pickerTitle">Elegir pieza</h3>
+      <button class="picker-x" onclick="closePicker()">✕</button>
+    </div>
+    <div id="pickerGroups"></div>
+  </div>
+</div>
+
+<div id="loader"><div class="spinner"></div><p>Calculando jugadas…</p></div>
+<div id="toast"></div>
+
+<script>
+// ══════════════════════════════════════════════════════════════
+//  BIBLIOTECA DE PIEZAS (organizadas por categoría)
+// ══════════════════════════════════════════════════════════════
+const PIECE_GROUPS = [
+  { group: 'Básicas', pieces: [
+    { name: '1 bloque',  shape: [[1]] },
+    { name: 'Cuadro 2×2', shape: [[1,1],[1,1]] },
+    { name: 'Cuadro 3×3', shape: [[1,1,1],[1,1,1],[1,1,1]] },
+  ]},
+  { group: 'Líneas horizontales', pieces: [
+    { name: 'Línea 2', shape: [[1,1]] },
+    { name: 'Línea 3', shape: [[1,1,1]] },
+    { name: 'Línea 4', shape: [[1,1,1,1]] },
+    { name: 'Línea 5', shape: [[1,1,1,1,1]] },
+  ]},
+  { group: 'Líneas verticales', pieces: [
+    { name: 'Vertical 2', shape: [[1],[1]] },
+    { name: 'Vertical 3', shape: [[1],[1],[1]] },
+    { name: 'Vertical 4', shape: [[1],[1],[1],[1]] },
+    { name: 'Vertical 5', shape: [[1],[1],[1],[1],[1]] },
+  ]},
+  { group: 'Esquinas', pieces: [
+    { name: 'Esquina', shape: [[1,0],[1,1]] },
+    { name: 'Esquina', shape: [[0,1],[1,1]] },
+    { name: 'Esquina', shape: [[1,1],[1,0]] },
+    { name: 'Esquina', shape: [[1,1],[0,1]] },
+  ]},
+  { group: 'L acostada', pieces: [
+    { name: 'L plana', shape: [[1,0,0],[1,1,1]] },
+    { name: 'L plana', shape: [[0,0,1],[1,1,1]] },
+    { name: 'L plana', shape: [[1,1,1],[1,0,0]] },
+    { name: 'L plana', shape: [[1,1,1],[0,0,1]] },
+  ]},
+  { group: 'L / J de pie', pieces: [
+    { name: 'L', shape: [[1,0],[1,0],[1,1]] },
+    { name: 'L', shape: [[0,1],[0,1],[1,1]] },
+    { name: 'J', shape: [[1,1],[1,0],[1,0]] },
+    { name: 'J', shape: [[1,1],[0,1],[0,1]] },
+  ]},
+  { group: 'L grande (3×3)', pieces: [
+    { name: 'L grande', shape: [[1,0,0],[1,0,0],[1,1,1]] },
+    { name: 'L grande', shape: [[0,0,1],[0,0,1],[1,1,1]] },
+    { name: 'L grande', shape: [[1,1,1],[1,0,0],[1,0,0]] },
+    { name: 'L grande', shape: [[1,1,1],[0,0,1],[0,0,1]] },
+  ]},
+  { group: 'T', pieces: [
+    { name: 'T', shape: [[1,1,1],[0,1,0]] },
+    { name: 'T', shape: [[0,1,0],[1,1,1]] },
+    { name: 'T', shape: [[1,0],[1,1],[1,0]] },
+    { name: 'T', shape: [[0,1],[1,1],[0,1]] },
+  ]},
+  { group: 'S / Z', pieces: [
+    { name: 'S', shape: [[0,1,1],[1,1,0]] },
+    { name: 'Z', shape: [[1,1,0],[0,1,1]] },
+    { name: 'S', shape: [[1,0],[1,1],[0,1]] },
+    { name: 'Z', shape: [[0,1],[1,1],[1,0]] },
+  ]},
+  { group: 'U', pieces: [
+    { name: 'U', shape: [[1,0,1],[1,1,1]] },
+    { name: 'U', shape: [[1,1,1],[1,0,1]] },
+    { name: 'U', shape: [[1,1],[1,0],[1,1]] },
+    { name: 'U', shape: [[1,1],[0,1],[1,1]] },
+  ]},
+  { group: 'Cruz', pieces: [
+    { name: 'Cruz', shape: [[0,1,0],[1,1,1],[0,1,0]] },
+    { name: 'Cruz', shape: [[0,1],[1,1],[0,1]] },
+  ]},
+  { group: 'Diagonal / Escalera', pieces: [
+    { name: 'Diagonal 3', shape: [[1,0,0],[0,1,0],[0,0,1]] },
+    { name: 'Diagonal 3', shape: [[0,0,1],[0,1,0],[1,0,0]] },
+    { name: 'Escalera', shape: [[1,1,0],[0,1,1]] },
+    { name: 'Escalera', shape: [[0,1,1],[1,1,0]] },
+    { name: 'Escalera', shape: [[1,0],[1,1],[0,1]] },
+    { name: 'Escalera', shape: [[0,1],[1,1],[1,0]] },
+  ]},
+  { group: 'Pentominó P', pieces: [
+    { name: 'P', shape: [[1,1],[1,1],[1,0]] },
+    { name: 'P', shape: [[1,1],[1,1],[0,1]] },
+    { name: 'P', shape: [[1,0],[1,1],[1,1]] },
+    { name: 'P', shape: [[0,1],[1,1],[1,1]] },
+  ]},
+];
+
+// Indexar por una clave única (nombre + firma de forma)
+const ALL_PIECES = [];
+PIECE_GROUPS.forEach(g => g.pieces.forEach(p => {
+  p.key = p.name + ':' + p.shape.map(r => r.join('')).join('|');
+  ALL_PIECES.push(p);
+}));
+function pieceByKey(key) { return ALL_PIECES.find(p => p.key === key); }
+
+// ══════════════════════════════════════════════════════════════
+//  ESTADO
+// ══════════════════════════════════════════════════════════════
+const ROWS = 8, COLS = 8;
+let grid = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+let slots = [
+  { key: ALL_PIECES.find(p => p.name === 'Cuadro 2×2').key },
+  { key: ALL_PIECES.find(p => p.name === 'L').key },
+  { key: ALL_PIECES.find(p => p.name === 'T').key },
+];
+let currentResults = [];
+let activeResultIdx = null;
+let pickerTargetSlot = -1;
+
+// Paint
+let isPainting = false, paintValue = 1, lastPainted = null;
+// Step
+let steps = [], currentStep = -1, stepPhase = 0;
+let playing = false, playTimer = null;
+
+const slotShape = i => pieceByKey(slots[i].key).shape;
+const slotName  = i => pieceByKey(slots[i].key).name;
+
+// ══════════════════════════════════════════════════════════════
+//  TABLERO + PINTAR
+// ══════════════════════════════════════════════════════════════
+function buildBoard() {
+  const el = document.getElementById('board');
+  el.innerHTML = '';
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const d = document.createElement('div');
+    d.className = 'cell' + (grid[r][c] ? ' occupied' : '');
+    d.dataset.r = r; d.dataset.c = c;
+    el.appendChild(d);
+  }
+  el.addEventListener('pointerdown', e => {
+    const cell = e.target.closest('.cell'); if (!cell) return;
+    e.preventDefault(); el.setPointerCapture(e.pointerId);
+    isPainting = true; lastPainted = null;
+    const r = +cell.dataset.r, c = +cell.dataset.c;
+    paintValue = grid[r][c] ? 0 : 1;
+    paintCell(r, c);
+  });
+  el.addEventListener('pointermove', e => {
+    if (!isPainting) return; e.preventDefault();
+    const rect = el.getBoundingClientRect();
+    const cw = rect.width / 8, ch = rect.height / 8;
+    const c = Math.floor((e.clientX - rect.left) / cw);
+    const r = Math.floor((e.clientY - rect.top) / ch);
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+    const k = r + ',' + c; if (k === lastPainted) return;
+    lastPainted = k; paintCell(r, c);
+  });
+  const stop = () => { isPainting = false; lastPainted = null; };
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointercancel', stop);
+}
+function paintCell(r, c) {
+  if (grid[r][c] === paintValue) return;
+  grid[r][c] = paintValue;
+  clearHighlights(false); syncCell(r, c);
+}
+function syncCell(r, c) {
+  const el = document.querySelector(`.cell[data-r="${r}"][data-c="${c}"]`);
+  if (el) el.className = 'cell' + (grid[r][c] ? ' occupied' : '');
+}
+function renderGrid() {
+  document.querySelectorAll('.cell').forEach(el => {
+    const r = +el.dataset.r, c = +el.dataset.c;
+    el.className = 'cell' + (grid[r][c] ? ' occupied' : '');
+  });
+}
+function clearBoard() {
+  grid = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+  closeStepMode(); clearHighlights(false); renderGrid();
+  document.getElementById('resultsContent').innerHTML = '<p class="tip">Tablero limpiado. ✨</p>';
+}
+function fillRandom() {
+  // Ejemplo realista: ~45% lleno, sin filas/columnas completas
+  grid = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++)
+    if (Math.random() < 0.45) grid[r][c] = 1;
+  // quitar líneas completas para que sea un estado de juego válido
+  for (let r = 0; r < ROWS; r++) if (grid[r].every(v => v)) grid[r][Math.floor(Math.random()*COLS)] = 0;
+  for (let c = 0; c < COLS; c++) if (grid.every(row => row[c])) grid[Math.floor(Math.random()*ROWS)][c] = 0;
+  closeStepMode(); clearHighlights(false); renderGrid();
+  document.getElementById('resultsContent').innerHTML = '<p class="tip">Tablero de ejemplo generado. Pulsa <strong>Analizar</strong>.</p>';
+}
+
+// ══════════════════════════════════════════════════════════════
+//  SLOTS DE PIEZAS (dibujo visual)
+// ══════════════════════════════════════════════════════════════
+function buildSlots() {
+  const cont = document.getElementById('pieceSlots');
+  cont.innerHTML = '';
+  slots.forEach((slot, i) => {
+    const div = document.createElement('div');
+    div.id = 'slot-' + i;
+    div.className = 'piece-slot';
+    div.onclick = () => openPicker(i);
+    div.innerHTML = `
+      <div class="slot-num">Pieza ${i + 1}</div>
+      <div id="pcanvas-${i}" class="piece-canvas"></div>
+      <div class="slot-name" id="sname-${i}"></div>
+      <button class="slot-change-btn" onclick="event.stopPropagation();openPicker(${i})">✎ Cambiar</button>`;
+    cont.appendChild(div);
+    renderSlotCanvas(i);
+  });
+}
+function renderSlotCanvas(i) {
+  const shape = slotShape(i);
+  const cont = document.getElementById('pcanvas-' + i);
+  if (cont) cont.replaceWith(buildGemCanvas(shape, 18, 'pcanvas-' + i, 'piece-canvas'));
+  const nm = document.getElementById('sname-' + i);
+  if (nm) nm.textContent = slotName(i);
+}
+// crea un contenedor grid con gemas para una forma
+function buildGemCanvas(shape, px, id, cls) {
+  const cont = document.createElement('div');
+  if (id) cont.id = id;
+  cont.className = cls || '';
+  cont.style.display = 'inline-grid';
+  cont.style.gap = (px > 14 ? 3 : 2) + 'px';
+  cont.style.gridTemplateColumns = `repeat(${shape[0].length}, ${px}px)`;
+  cont.style.alignContent = 'center';
+  cont.style.justifyContent = 'center';
+  shape.forEach(row => row.forEach(v => {
+    const d = document.createElement('div');
+    d.style.width = px + 'px'; d.style.height = px + 'px';
+    d.className = 'gem ' + (v ? 'gem-blue' : 'gem-empty');
+    cont.appendChild(d);
+  }));
+  return cont;
+}
+
+// ══════════════════════════════════════════════════════════════
+//  PICKER MODAL
+// ══════════════════════════════════════════════════════════════
+function openPicker(slotIdx) {
+  pickerTargetSlot = slotIdx;
+  document.getElementById('pickerTitle').textContent = `Elegir pieza ${slotIdx + 1}`;
+  const cont = document.getElementById('pickerGroups');
+  cont.innerHTML = '';
+  PIECE_GROUPS.forEach(grp => {
+    const title = document.createElement('div');
+    title.className = 'picker-group-title';
+    title.textContent = grp.group;
+    cont.appendChild(title);
+    const gridEl = document.createElement('div');
+    gridEl.className = 'picker-grid';
+    grp.pieces.forEach(p => {
+      const item = document.createElement('div');
+      item.className = 'picker-item' + (p.key === slots[slotIdx].key ? ' selected' : '');
+      const canvas = buildGemCanvas(p.shape, 14, null, 'picker-canvas');
+      item.appendChild(canvas);
+      const nm = document.createElement('div');
+      nm.className = 'picker-item-name'; nm.textContent = p.name;
+      item.appendChild(nm);
+      item.onclick = () => {
+        slots[pickerTargetSlot].key = p.key;
+        renderSlotCanvas(pickerTargetSlot);
+        closeStepMode(); clearHighlights(false);
+        closePicker();
+      };
+      gridEl.appendChild(item);
+    });
+    cont.appendChild(gridEl);
+  });
+  document.getElementById('pickerModal').classList.add('open');
+}
+function closePicker() { document.getElementById('pickerModal').classList.remove('open'); }
+document.getElementById('pickerModal').addEventListener('click', e => {
+  if (e.target.id === 'pickerModal') closePicker();
+});
+
+// ══════════════════════════════════════════════════════════════
+//  MOTOR DE RESOLUCIÓN  —  máscaras de bits (BITMASK)
+//  Cada fila del tablero = 1 entero de 8 bits.  Búsqueda COMPLETA
+//  de las 3 piezas, ~30× más rápida que con matrices.
+// ══════════════════════════════════════════════════════════════
+const POP = (() => { const t = new Array(256); for (let i = 0; i < 256; i++) { let n = 0, x = i; while (x) { n += x & 1; x >>= 1; } t[i] = n; } return t; })();
+const PERMS3 = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+const PERMS2 = [[0,1],[1,0],[0,2],[2,0],[1,2],[2,1]];
+
+const sizeOf = shape => shape.reduce((s, row) => s + row.filter(Boolean).length, 0);
+const moveScore = (shape, cleared) => sizeOf(shape) * 2 + cleared * 10;
+function cellsOf(shape, r0, c0) {
+  const out = [];
+  shape.forEach((row, dr) => row.forEach((v, dc) => { if (v) out.push((r0 + dr) + ',' + (c0 + dc)); }));
+  return out;
+}
+
+// Compila una forma a máscaras de bits por fila
+function compile(shape, name, idx) {
+  const ph = shape.length, pw = shape[0].length, masks = new Array(ph);
+  let sz = 0;
+  for (let dr = 0; dr < ph; dr++) { let m = 0; for (let dc = 0; dc < pw; dc++) if (shape[dr][dc]) { m |= (1 << dc); sz++; } masks[dr] = m; }
+  return { ph, pw, masks, size: sz, shape, name, idx };
+}
+function gridToBoard(g) { const b = new Array(8); for (let r = 0; r < 8; r++) { let m = 0; for (let c = 0; c < 8; c++) if (g[r][c]) m |= (1 << c); b[r] = m; } return b; }
+
+// Coloca pieza p en (r,c). Devuelve nuevo board (8 enteros) o null si choca.
+function placeBM(board, p, r, c) {
+  const nb = board.slice();
+  for (let dr = 0; dr < p.ph; dr++) { const sh = p.masks[dr] << c; if (nb[r + dr] & sh) return null; nb[r + dr] |= sh; }
+  return nb;
+}
+// Elimina filas/columnas completas. Devuelve {board, cleared}.
+function clearBM(board) {
+  let colFull = 255, anyRow = false;
+  for (let r = 0; r < 8; r++) { colFull &= board[r]; if (board[r] === 255) anyRow = true; }
+  if (!anyRow && colFull === 0) return { board, cleared: 0 };
+  const nb = board.slice(); let total = 0;
+  for (let r = 0; r < 8; r++) { const mask = (nb[r] === 255 ? 255 : 0) | colFull; total += POP[nb[r] & mask]; nb[r] &= ~mask; }
+  return { board: nb, cleared: total };
+}
+// Todas las posiciones válidas, ordenadas por mejor puntaje
+function placementsBM(board, p) {
+  const res = [], maxR = 8 - p.ph, maxC = 8 - p.pw;
+  for (let r = 0; r <= maxR; r++) for (let c = 0; c <= maxC; c++) {
+    const nb = placeBM(board, p, r, c); if (!nb) continue;
+    const cl = clearBM(nb);
+    res.push({ r, c, score: p.size * 2 + cl.cleared * 10, cleared: cl.cleared, board: cl.board });
+  }
+  res.sort((a, b) => (b.score - a.score) || (b.cleared - a.cleared));
+  return res;
+}
+// Solo la mejor posición (para la última pieza: óptima por definición)
+function bestBM(board, p) {
+  let best = null; const maxR = 8 - p.ph, maxC = 8 - p.pw;
+  for (let r = 0; r <= maxR; r++) for (let c = 0; c <= maxC; c++) {
+    const nb = placeBM(board, p, r, c); if (!nb) continue;
+    const cl = clearBM(nb); const sc = p.size * 2 + cl.cleared * 10;
+    if (!best || sc > best.score) best = { r, c, score: sc, cleared: cl.cleared, board: cl.board };
+  }
+  return best;
+}
+
+// ── Reconstrucción 2D (solo para los 8 resultados mostrados) ──
+function tryPlace2D(g, shape, r, c) {
+  const ng = g.map(row => row.slice());
+  for (let dr = 0; dr < shape.length; dr++) for (let dc = 0; dc < shape[dr].length; dc++)
+    if (shape[dr][dc]) ng[r + dr][c + dc] = 1;
+  return ng;
+}
+function clearLines2D(g) {
+  const ng = g.map(row => row.slice()); const set = new Set();
+  for (let r = 0; r < 8; r++) if (ng[r].every(v => v === 1)) for (let c = 0; c < 8; c++) set.add(r + ',' + c);
+  for (let c = 0; c < 8; c++) if (ng.every(row => row[c] === 1)) for (let r = 0; r < 8; r++) set.add(r + ',' + c);
+  set.forEach(k => { const [r, c] = k.split(',').map(Number); ng[r][c] = 0; });
+  return { grid: ng, cleared: set.size, cells: [...set] };
+}
+function replay(order, pos, comps) {
+  const seq = []; let cur = grid;
+  for (let k = 0; k < order.length; k++) {
+    const p = comps[order[k]], r = pos[k].r, c = pos[k].c;
+    const placed = tryPlace2D(cur, p.shape, r, c);
+    const cl = clearLines2D(placed);
+    seq.push({
+      slotIdx: p.idx, pieceName: p.name, shape: p.shape, r, c,
+      placedCells: cellsOf(p.shape, r, c), clearedCells: cl.cells, cleared: cl.cleared,
+      gridBefore: cur, gridAfter: cl.grid,
+    });
+    cur = cl.grid;
+  }
+  return seq;
+}
+function dedupKeys(list, limit) {
+  const seen = new Set(), out = [];
+  for (const r of list) {
+    const key = r.order.join('') + '|' + r.pos.map(p => p.r + ',' + p.c).join('>');
+    if (seen.has(key)) continue;
+    seen.add(key); out.push(r); if (out.length >= limit) break;
+  }
+  return out;
+}
+const byScore = (x, y) => (y.score - x.score) || (y.totalCleared - x.totalCleared);
+
+function solve() {
+  closeStepMode(); clearHighlights(false);
+  document.getElementById('loader').classList.add('show');
+  setTimeout(runSolve, 30);  // deja que el spinner pinte antes del cálculo
+}
+
+function runSolve() {
+  const comps = slots.map((s, i) => { const p = pieceByKey(s.key); return compile(p.shape, p.name, i); });
+  const board = gridToBoard(grid);
+
+  // ── NIVEL 3: búsqueda COMPLETA de las 3 piezas ──
+  // Enumera TODAS las posiciones de A y B (sin podar) y la óptima de C,
+  // en las 6 permutaciones de orden. Garantiza encontrar cualquier acomodo.
+  let res3 = [];
+  for (const perm of PERMS3) {
+    const a = comps[perm[0]], b = comps[perm[1]], c = comps[perm[2]];
+    for (const A of placementsBM(board, a)) {
+      for (const B of placementsBM(A.board, b)) {
+        const C = bestBM(B.board, c);
+        if (!C) continue;
+        res3.push({ order: perm, pos: [{ r: A.r, c: A.c }, { r: B.r, c: B.c }, { r: C.r, c: C.c }],
+          score: A.score + B.score + C.score, totalCleared: A.cleared + B.cleared + C.cleared });
+      }
+    }
+    res3.sort(byScore); if (res3.length > 200) res3.length = 200;
+  }
+  document.getElementById('loader').classList.remove('show');
+  if (res3.length) { finish(dedupKeys(res3, 8), comps, 3); return; }
+
+  // ── NIVEL 2: combos de 2 piezas ──
+  toast('⚠️ Las 3 piezas no caben juntas — mostrando las mejores 2');
+  let res2 = [];
+  for (const perm of PERMS2) {
+    const a = comps[perm[0]], b = comps[perm[1]];
+    for (const A of placementsBM(board, a)) {
+      const B = bestBM(A.board, b);
+      if (!B) continue;
+      res2.push({ order: perm, pos: [{ r: A.r, c: A.c }, { r: B.r, c: B.c }],
+        score: A.score + B.score, totalCleared: A.cleared + B.cleared });
+    }
+    res2.sort(byScore); if (res2.length > 120) res2.length = 120;
+  }
+  if (res2.length) { finish(dedupKeys(res2, 8), comps, 2); return; }
+
+  // ── NIVEL 1: una sola pieza ──
+  toast('❌ Tablero muy lleno — solo cabe 1 pieza');
+  let res1 = [];
+  comps.forEach(p => placementsBM(board, p).slice(0, 8).forEach(A =>
+    res1.push({ order: [p.idx], pos: [{ r: A.r, c: A.c }], score: A.score, totalCleared: A.cleared })));
+  res1.sort(byScore); res1 = dedupKeys(res1, 8);
+  if (res1.length) { finish(res1, comps, 1); return; }
+
+  // Sin solución: limpiar estado para no mostrar datos obsoletos
+  currentResults = []; activeResultIdx = null;
+  clearHighlights(false);
+  document.getElementById('resultsContent').innerHTML =
+    '<p class="tip" style="color:#ff9a9a">❌ No hay espacio para ninguna pieza. Limpia el tablero.</p>';
+}
+
+function finish(raw, comps, tier) {
+  currentResults = raw.map(r => ({
+    sequence: replay(r.order, r.pos, comps),
+    score: r.score, totalCleared: r.totalCleared, tier,
+  }));
+  activeResultIdx = null;
+  renderResults(); selectResult(0);
+}
+
+// ══════════════════════════════════════════════════════════════
+//  RESALTADO
+// ══════════════════════════════════════════════════════════════
+function clearHighlights(clearActive = true) {
+  document.querySelectorAll('.cell').forEach(el => {
+    const r = +el.dataset.r, c = +el.dataset.c;
+    el.className = 'cell' + (grid[r][c] ? ' occupied' : '');
+  });
+  if (clearActive) activeResultIdx = null;
+  document.querySelectorAll('.piece-slot').forEach(el => el.classList.remove('step-active'));
+}
+function applyStaticHighlight(res) {
+  clearHighlights(false);
+  const placed = new Set(res.sequence.flatMap(s => s.placedCells));
+  const cleared = new Set(res.sequence.flatMap(s => s.clearedCells));
+  document.querySelectorAll('.cell').forEach(el => {
+    const k = el.dataset.r + ',' + el.dataset.c;
+    if (cleared.has(k)) el.classList.add('hl-clear');
+    else if (placed.has(k)) el.classList.add('hl-place');
+  });
+}
+
+// ══════════════════════════════════════════════════════════════
+//  RESULTADOS
+// ══════════════════════════════════════════════════════════════
+function selectResult(idx) {
+  activeResultIdx = idx;
+  document.querySelectorAll('.result-item').forEach((el, i) => el.classList.toggle('active-res', i === idx));
+  applyStaticHighlight(currentResults[idx]);
+}
+function miniShape(shape) {
+  const cells = shape.flatMap(row => row.map(v =>
+    `<div style="width:5px;height:5px;border-radius:1px;background:${v ? '#9fd4ff' : 'transparent'}"></div>`)).join('');
+  return `<span class="mini" style="grid-template-columns:repeat(${shape[0].length},5px)">${cells}</span>`;
+}
+function renderResults() {
+  const cont = document.getElementById('resultsContent');
+  if (!currentResults.length) { cont.innerHTML = '<p class="tip">No se encontraron jugadas.</p>'; return; }
+  const tier = currentResults[0].tier;
+  const banner = tier === 3
+    ? `<div class="tier-banner tier-ok">✅ ${currentResults.length} maneras de colocar las 3 piezas</div>`
+    : tier === 2
+    ? `<div class="tier-banner tier-warn">⚠️ El tablero solo admite 2 piezas ahora</div>`
+    : `<div class="tier-banner tier-bad">❌ Solo cabe 1 pieza — haz más espacio</div>`;
+  cont.innerHTML = banner + '<div class="scrollable" id="resList"></div>';
+  const list = document.getElementById('resList');
+
+  currentResults.forEach((res, i) => {
+    const div = document.createElement('div');
+    div.className = 'result-item' + (i === 0 ? ' active-res' : '');
+
+    const flow = `<div class="order-flow"><span class="lbl">Orden:</span>` +
+      res.sequence.map((s, si) =>
+        `<span class="order-chip">P${s.slotIdx + 1} ${miniShape(s.shape)}</span>` +
+        (si < res.sequence.length - 1 ? '<span class="order-arrow">→</span>' : '')
+      ).join('') + `</div>`;
+
+    const stepsHtml = res.sequence.map((s, si) => {
+      const pts = moveScore(s.shape, s.cleared);
+      const clr = s.cleared > 0
+        ? `<span style="color:#ff9a9a">→ 🔥 elimina ${s.cleared}</span>`
+        : `<span style="color:#8478b8">→ acomoda</span>`;
+      return `<div class="seq-row"><span class="seq-num">Paso ${si + 1}</span>
+        <div><strong style="color:#fff">${s.pieceName}</strong> →
+        fila <b style="color:#9fd4ff">${s.r + 1}</b>, col <b style="color:#9fd4ff">${s.c + 1}</b>
+        ${clr} <span style="color:#9af1a0;font-size:.72rem">(+${pts})</span></div></div>`;
+    }).join('');
+
+    const badges = [
+      i === 0 ? '<span class="badge badge-best">★ MEJOR</span>' : '',
+      res.totalCleared > 0 ? `<span class="badge badge-fire">🔥 ${res.totalCleared}</span>` : '',
+      res.tier === 3 ? '<span class="badge badge-combo">3 piezas</span>' : '',
+    ].filter(Boolean).join('');
+
+    div.innerHTML = `
+      <div class="res-top"><span class="res-score">+${res.score} pts</span><span>${badges}</span></div>
+      ${flow}${stepsHtml}
+      <div class="res-actions">
+        <button class="btn-ghost" onclick="event.stopPropagation();selectResult(${i})">👁 Ver</button>
+        <button class="btn-green" onclick="event.stopPropagation();selectResult(${i});openStepMode(currentResults[${i}])">🎯 Paso a paso</button>
+      </div>`;
+    div.onclick = () => selectResult(i);
+    list.appendChild(div);
+  });
+}
+
+// ══════════════════════════════════════════════════════════════
+//  PASO A PASO
+// ══════════════════════════════════════════════════════════════
+function openStepMode(res) {
+  steps = res.sequence; currentStep = 0; stepPhase = 0;
+  document.getElementById('stepPanel').classList.add('visible');
+  renderStep();
+  document.getElementById('stepPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function closeStepMode() {
+  pausePlay();
+  document.getElementById('stepPanel').classList.remove('visible');
+  document.querySelectorAll('.piece-slot').forEach(el => el.classList.remove('step-active'));
+  clearHighlights(false); renderGrid();
+  steps = []; currentStep = -1;
+}
+function renderGridFromData(g) {
+  document.querySelectorAll('.cell').forEach(el => {
+    const r = +el.dataset.r, c = +el.dataset.c;
+    el.className = 'cell' + (g[r][c] ? ' occupied' : '');
+  });
+}
+function renderStep() {
+  if (!steps.length) return;
+  const s = steps[currentStep], total = steps.length;
+  const pts = moveScore(s.shape, s.cleared);
+  document.getElementById('stepCounter').textContent = `${currentStep + 1}/${total}`;
+  document.getElementById('progressBar').style.width = `${((currentStep * 2 + stepPhase + 1) / (total * 2)) * 100}%`;
+  document.querySelectorAll('.piece-slot').forEach((el, i) => el.classList.toggle('step-active', i === s.slotIdx));
+  renderGridFromData(s.gridBefore);
+
+  if (stepPhase === 0) {
+    const placed = new Set(s.placedCells);
+    document.querySelectorAll('.cell').forEach(el => {
+      if (placed.has(el.dataset.r + ',' + el.dataset.c)) el.classList.add('hl-place');
+    });
+    document.getElementById('stepDesc').innerHTML = `
+      <strong>Paso ${currentStep + 1} de ${total}</strong> — coloca la <b>Pieza ${s.slotIdx + 1}</b><br>
+      <span style="color:#ffd95e;font-weight:800">${s.pieceName}</span> en
+      fila <b style="color:#9fd4ff">${s.r + 1}</b>, columna <b style="color:#9fd4ff">${s.c + 1}</b><br>
+      <em style="color:#9a8fd0;font-size:.76rem">Las celdas doradas marcan dónde va.</em>`;
+  } else {
+    const placed = new Set(s.placedCells), cleared = new Set(s.clearedCells);
+    document.querySelectorAll('.cell').forEach(el => {
+      const k = el.dataset.r + ',' + el.dataset.c;
+      if (cleared.has(k)) el.classList.add('hl-clear');
+      else if (placed.has(k)) el.classList.add('hl-placed');
+    });
+    const msg = s.cleared > 0
+      ? `🔥 <b style="color:#ff9a9a">${s.cleared} celdas eliminadas</b> (líneas rojas)`
+      : `Pieza acomodada, sin líneas completas aún.`;
+    document.getElementById('stepDesc').innerHTML = `
+      <strong>Paso ${currentStep + 1} de ${total}</strong> — ¡Pieza ${s.slotIdx + 1} colocada! ✓<br>
+      ${msg}<br><span style="color:#9af1a0;font-weight:800">+${pts} puntos</span>`;
+  }
+  document.getElementById('btnPrev').disabled = currentStep === 0 && stepPhase === 0;
+  document.getElementById('btnNext').disabled = currentStep === total - 1 && stepPhase === 1;
+}
+function stepNav(dir) {
+  if (playing) pausePlay();
+  if (dir === 1) {
+    if (stepPhase === 0) stepPhase = 1;
+    else if (currentStep < steps.length - 1) { currentStep++; stepPhase = 0; }
+    else return;
+  } else {
+    if (stepPhase === 1) stepPhase = 0;
+    else if (currentStep > 0) { currentStep--; stepPhase = 1; }
+    else return;
+  }
+  renderStep();
+}
+function togglePlay() { playing ? pausePlay() : startPlay(); }
+function startPlay() { playing = true; document.getElementById('btnPlay').textContent = '⏸ Pausa'; scheduleNext(); }
+function pausePlay() { playing = false; document.getElementById('btnPlay').textContent = '▶ Auto'; clearTimeout(playTimer); }
+function scheduleNext() {
+  if (!playing) return;
+  if (currentStep === steps.length - 1 && stepPhase === 1) { pausePlay(); return; }
+  playTimer = setTimeout(() => { stepNav(1); if (playing) scheduleNext(); }, 1300);
+}
+
+// ══════════════════════════════════════════════════════════════
+//  TOAST
+// ══════════════════════════════════════════════════════════════
+let toastTimer;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+// ══════════════════════════════════════════════════════════════
+//  INIT
+// ══════════════════════════════════════════════════════════════
+buildBoard();
+buildSlots();
+</script>
+</body>
+</html>
